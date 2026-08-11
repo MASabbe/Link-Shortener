@@ -174,5 +174,8 @@ log/
 # Makefile generated artifacts
 .make/
 
+# Agent customizations (local tooling, not project source)
+.agents/
+
 # Goreleaser
 dist/
