@@ -1,0 +1,1192 @@
+openapi: 3.0.3
+info:
+  title: Production-Grade URL Shortener API
+  version: 1.0.0
+  description: High-performance, scalable URL shortener backend built with Go, Gin, PostgreSQL (Supabase), and Redis.
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+paths:
+  /health:
+    get:
+      summary: Liveness Probe
+      description: Returns 200 OK without running heavy backend dependency checks.
+      tags: [System]
+      responses:
+        '200':
+          description: Service is alive
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /ready:
+    get:
+      summary: Readiness Probe
+      description: Actively pings PostgreSQL and Redis to verify database and cache connectivity.
+      tags: [System]
+      responses:
+        '200':
+          description: All dependencies are healthy and ready to accept traffic
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+        '503':
+          description: One or more critical dependencies are down
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+
+  /api/v1/ping:
+    get:
+      summary: API Ping
+      tags: [System]
+      responses:
+        '200':
+          description: API is operational
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+
+  /api/v1/auth/register:
+    post:
+      summary: Register a new user
+      description: Creates a new user account, hashes password with bcrypt (cost 12), and returns initial JWT access and refresh tokens.
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponseEnvelope'
+        '400':
+          description: Validation failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Email already registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/auth/login:
+    post:
+      summary: Authenticate user & issue tokens
+      description: Authenticates user credentials and issues a short-lived JWT access token (15m) and secure refresh token (7d).
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponseEnvelope'
+        '401':
+          description: Invalid email or password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/auth/refresh:
+    post:
+      summary: Refresh access token (Rotation)
+      description: Single-use refresh token rotation. Revokes the used refresh token and issues a new access token and fresh refresh token.
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '200':
+          description: Tokens refreshed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponseEnvelope'
+        '401':
+          description: Refresh token is invalid, expired, or already revoked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke refresh token
+      description: Revokes the specified refresh token session.
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogoutRequest'
+      responses:
+        '200':
+          description: Logged out successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+
+  /api/v1/users/me:
+    get:
+      summary: Get current authenticated user profile
+      security:
+        - BearerAuth: []
+      tags: [Users]
+      responses:
+        '200':
+          description: User profile retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponseEnvelope'
+        '401':
+          description: Missing or invalid JWT access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+    patch:
+      summary: Update basic profile
+      security:
+        - BearerAuth: []
+      tags: [Users]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+      responses:
+        '200':
+          description: Profile updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponseEnvelope'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/urls:
+    post:
+      summary: Create a shortened URL
+      security:
+        - BearerAuth: []
+      tags: [URLs]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateShortURLRequest'
+      responses:
+        '201':
+          description: Short URL created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShortURLResponseEnvelope'
+        '400':
+          description: Validation error or reserved custom alias
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Custom alias is already in use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: SSRF violation or invalid destination URL
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+    get:
+      summary: List authenticated user's short URLs
+      security:
+        - BearerAuth: []
+      tags: [URLs]
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: per_page
+          in: query
+          schema:
+            type: integer
+            default: 20
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paginated short URLs list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedURLResponseEnvelope'
+
+  /api/v1/urls/{id}:
+    get:
+      summary: Get short URL details by ID
+      security:
+        - BearerAuth: []
+      tags: [URLs]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: URL details retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShortURLResponseEnvelope'
+        '403':
+          description: Forbidden (not the owner)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: URL not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+    patch:
+      summary: Update short URL
+      security:
+        - BearerAuth: []
+      tags: [URLs]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateShortURLRequest'
+      responses:
+        '200':
+          description: URL updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShortURLResponseEnvelope'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (not the owner)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: URL not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+    delete:
+      summary: Delete short URL
+      security:
+        - BearerAuth: []
+      tags: [URLs]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: URL deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '403':
+          description: Forbidden (not the owner)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: URL not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/urls/{id}/analytics:
+    get:
+      summary: Get raw click events history
+      description: Returns paginated detailed click logs for a shortened URL owned by the caller.
+      security:
+        - BearerAuth: []
+      tags: [Analytics]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: start_date
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: end_date
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: per_page
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        '200':
+          description: Paginated click events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedClicksResponseEnvelope'
+        '403':
+          description: Forbidden (not the URL owner)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: URL not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/urls/{id}/analytics/summary:
+    get:
+      summary: Get aggregated analytics summary
+      description: Compiles total clicks, unique visitors, top referrers, top countries, top devices, top browsers, and time-series click volumes.
+      security:
+        - BearerAuth: []
+      tags: [Analytics]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: start_date
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: end_date
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: interval
+          in: query
+          schema:
+            type: string
+            enum: [day, hour]
+            default: day
+      responses:
+        '200':
+          description: Analytics summary report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsSummaryResponseEnvelope'
+        '403':
+          description: Forbidden (not the URL owner)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: URL not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/api-keys:
+    post:
+      summary: Create a new API key
+      description: Generates a cryptographically secure random API key prefixed with ls_live_. The raw secret is returned ONLY ONCE upon creation.
+      security:
+        - BearerAuth: []
+      tags: [API Keys]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAPIKeyRequest'
+      responses:
+        '201':
+          description: API key generated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateAPIKeyResponseEnvelope'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+    get:
+      summary: List user API keys
+      description: Returns safe masked summaries of all active and revoked API keys for the authenticated user.
+      security:
+        - BearerAuth: []
+      tags: [API Keys]
+      responses:
+        '200':
+          description: List of API keys
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIKeyListResponseEnvelope'
+
+  /api/v1/api-keys/{id}:
+    delete:
+      summary: Revoke an API key
+      description: Deactivates an existing API key immediately.
+      security:
+        - BearerAuth: []
+      tags: [API Keys]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: API key revoked successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '404':
+          description: API key not found or already revoked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /{alias}:
+    get:
+      summary: Short URL Redirection
+      description: Ultra-fast cached redirection endpoint.
+      tags: [Redirects]
+      parameters:
+        - name: alias
+          in: path
+          required: true
+          schema:
+            type: string
+            example: my-custom-link
+      responses:
+        '307':
+          description: Temporary redirect to destination URL
+        '404':
+          description: Short URL not found
+        '410':
+          description: Short URL has expired or been deactivated
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+
+  schemas:
+    RegisterRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+          example: SecureP@ssw0rd123!
+        display_name:
+          type: string
+          minLength: 2
+          maxLength: 100
+          example: Jane Doe
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        password:
+          type: string
+          format: password
+          example: SecureP@ssw0rd123!
+
+    RefreshTokenRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+          example: 4a2b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f
+
+    LogoutRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+          example: 4a2b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f
+
+    UpdateProfileRequest:
+      type: object
+      required: [display_name]
+      properties:
+        display_name:
+          type: string
+          minLength: 2
+          maxLength: 100
+          example: Jane Smith
+
+    CreateShortURLRequest:
+      type: object
+      required: [original_url]
+      properties:
+        original_url:
+          type: string
+          format: uri
+          example: https://github.com/gin-gonic/gin
+        custom_alias:
+          type: string
+          minLength: 3
+          maxLength: 64
+          example: gin-framework
+        title:
+          type: string
+          maxLength: 255
+          example: Gin Framework Repository
+        expires_at:
+          type: string
+          format: date-time
+
+    UpdateShortURLRequest:
+      type: object
+      properties:
+        original_url:
+          type: string
+          format: uri
+          example: https://github.com/gin-gonic/gin/releases
+        title:
+          type: string
+          example: Gin Releases
+        is_active:
+          type: boolean
+          example: true
+        expires_at:
+          type: string
+          format: date-time
+
+    ShortURLResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 123e4567-e89b-12d3-a456-426614174000
+        short_code:
+          type: string
+          example: gin-framework
+        short_url:
+          type: string
+          example: https://sho.rt/gin-framework
+        original_url:
+          type: string
+          example: https://github.com/gin-gonic/gin
+        title:
+          type: string
+          example: Gin Framework Repository
+        is_custom:
+          type: boolean
+          example: true
+        is_active:
+          type: boolean
+          example: true
+        clicks_count:
+          type: integer
+          example: 42
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    UserResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 123e4567-e89b-12d3-a456-426614174000
+        email:
+          type: string
+          example: user@example.com
+        display_name:
+          type: string
+          example: Jane Doe
+        role:
+          type: string
+          example: user
+        is_active:
+          type: boolean
+          example: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AuthResponse:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/UserResponse'
+        access_token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        refresh_token:
+          type: string
+          example: 4a2b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+          example: 900
+
+    TokenResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        refresh_token:
+          type: string
+          example: 9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d8c7b6a
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+          example: 900
+
+    PaginationMetadata:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        per_page:
+          type: integer
+          example: 20
+        total_count:
+          type: integer
+          example: 100
+        total_pages:
+          type: integer
+          example: 5
+
+    SuccessEnvelope:
+      type: object
+      required: [success]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+        request_id:
+          type: string
+          example: 8c35b804-972c-46ae-90b9-623b369db2b4
+
+    ShortURLResponseEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          $ref: '#/components/schemas/ShortURLResponse'
+        request_id:
+          type: string
+          example: 8c35b804-972c-46ae-90b9-623b369db2b4
+
+    PaginatedURLResponseEnvelope:
+      type: object
+      required: [success, data, metadata]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShortURLResponse'
+        metadata:
+          $ref: '#/components/schemas/PaginationMetadata'
+        request_id:
+          type: string
+          example: 8c35b804-972c-46ae-90b9-623b369db2b4
+
+    AuthResponseEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          $ref: '#/components/schemas/AuthResponse'
+        request_id:
+          type: string
+          example: 8c35b804-972c-46ae-90b9-623b369db2b4
+
+    TokenResponseEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          $ref: '#/components/schemas/TokenResponse'
+        request_id:
+          type: string
+          example: 8c35b804-972c-46ae-90b9-623b369db2b4
+
+    UserResponseEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          $ref: '#/components/schemas/UserResponse'
+        request_id:
+          type: string
+          example: 8c35b804-972c-46ae-90b9-623b369db2b4
+
+    ErrorEnvelope:
+      type: object
+      required: [success, error]
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+        request_id:
+          type: string
+          example: 8c35b804-972c-46ae-90b9-623b369db2b4
+
+    ErrorDetail:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: RESOURCE_NOT_FOUND
+        message:
+          type: string
+          example: The requested resource was not found
+        details:
+          type: object
+
+    HealthResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            status:
+              type: string
+              example: ok
+            app:
+              type: string
+              example: link-shortener
+            version:
+              type: string
+              example: 1.0.0
+            env:
+              type: string
+              example: development
+            timestamp:
+              type: string
+              format: date-time
+
+    ClickDetailResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1234
+        clicked_at:
+          type: string
+          format: date-time
+        ip_hash:
+          type: string
+          example: a3b4c5d6e7f8...
+        country_code:
+          type: string
+          example: US
+        city:
+          type: string
+          example: San Francisco
+        browser:
+          type: string
+          example: Chrome
+        os:
+          type: string
+          example: macOS
+        device_type:
+          type: string
+          example: desktop
+        referer:
+          type: string
+          example: https://twitter.com
+        referer_domain:
+          type: string
+          example: twitter.com
+        request_id:
+          type: string
+          example: 8c35b804-972c-46ae-90b9-623b369db2b4
+
+    TopItem:
+      type: object
+      properties:
+        name:
+          type: string
+          example: twitter.com
+        count:
+          type: integer
+          example: 150
+        percentage:
+          type: number
+          format: float
+          example: 45.5
+
+    TimeSeriesPoint:
+      type: object
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        clicks:
+          type: integer
+          example: 25
+
+    AnalyticsSummaryResponse:
+      type: object
+      properties:
+        url_id:
+          type: string
+          format: uuid
+        total_clicks:
+          type: integer
+          example: 500
+        unique_visitors:
+          type: integer
+          example: 320
+        top_referrers:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopItem'
+        top_countries:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopItem'
+        top_devices:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopItem'
+        top_browsers:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopItem'
+        top_os:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopItem'
+        time_series:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimeSeriesPoint'
+
+    PaginatedClicksResponseEnvelope:
+      type: object
+      required: [success, data, metadata]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClickDetailResponse'
+        metadata:
+          $ref: '#/components/schemas/PaginationMetadata'
+        request_id:
+          type: string
+          example: 8c35b804-972c-46ae-90b9-623b369db2b4
+
+    AnalyticsSummaryResponseEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          $ref: '#/components/schemas/AnalyticsSummaryResponse'
+        request_id:
+          type: string
+          example: 8c35b804-972c-46ae-90b9-623b369db2b4
+
+    CreateAPIKeyRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          example: Production Integration
+        scopes:
+          type: array
+          items:
+            type: string
+          example: ["urls:read", "urls:write"]
+        expires_at:
+          type: string
+          format: date-time
+
+    CreateAPIKeyResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Production Integration
+        key_prefix:
+          type: string
+          example: ls_live_a1b2c3
+        raw_key:
+          type: string
+          example: ls_live_a1b2c3d4e5f6... (displayed only once)
+        scopes:
+          type: array
+          items:
+            type: string
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    APIKeyResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Production Integration
+        key_prefix:
+          type: string
+          example: ls_live_a1b2c3
+        scopes:
+          type: array
+          items:
+            type: string
+        rate_limit_rpm:
+          type: integer
+          example: 60
+        is_active:
+          type: boolean
+          example: true
+        expires_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    CreateAPIKeyResponseEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          $ref: '#/components/schemas/CreateAPIKeyResponse'
+        request_id:
+          type: string
+          example: 8c35b804-972c-46ae-90b9-623b369db2b4
+
+    APIKeyListResponseEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/APIKeyResponse'
+        request_id:
+          type: string
+          example: 8c35b804-972c-46ae-90b9-623b369db2b4
+
+    ReadinessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            status:
+              type: string
+              example: healthy
+            dependencies:
+              type: object
+              properties:
+                postgres:
+                  type: object
+                  properties:
+                    status:
+                      type: string
+                      example: up
+                    latency:
+                      type: string
+                      example: 1.2ms
+                redis:
+                  type: object
+                  properties:
+                    status:
+                      type: string
+                      example: up
+                    latency:
+                      type: string
+                      example: 450µs

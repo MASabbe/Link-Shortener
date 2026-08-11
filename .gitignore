@@ -1,0 +1,178 @@
+# =============================================================================
+# Go
+# =============================================================================
+
+# Compiled binaries and test output
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Build output directory
+/bin/
+/dist/
+/build/
+
+# Go module download cache (local, not needed in repo)
+vendor/
+
+# Go test coverage and profiling artifacts
+*.coverprofile
+coverage.out
+coverage.html
+*.prof
+*.pprof
+cpu.out
+mem.out
+trace.out
+
+# Go workspace files (if not using workspaces)
+go.work
+go.work.sum
+
+
+# =============================================================================
+# Environment & Secrets
+# =============================================================================
+
+# Never commit actual environment files — only .env.example
+.env
+.env.*
+!.env.example
+
+# Secret/credential files
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets/
+credentials/
+
+
+# =============================================================================
+# Docker
+# =============================================================================
+
+# Docker override files (local dev overrides only)
+docker-compose.override.yml
+docker-compose.local.yml
+
+
+# =============================================================================
+# Database
+# =============================================================================
+
+# Local PostgreSQL data directory (if running postgres natively)
+pgdata/
+postgres-data/
+
+# SQLite (if used in tests)
+*.db
+*.sqlite
+*.sqlite3
+
+
+# =============================================================================
+# IDE & Editor
+# =============================================================================
+
+# VS Code
+.vscode/
+!.vscode/extensions.json
+!.vscode/settings.json.example
+
+# JetBrains / GoLand
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# Vim
+*.swp
+*.swo
+*~
+
+# Emacs
+\#*\#
+.\#*
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+
+# =============================================================================
+# OS Generated
+# =============================================================================
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+
+
+# =============================================================================
+# Tooling & Generated Files
+# =============================================================================
+
+# Air (live reload for Go)
+tmp/
+.air.toml.bak
+
+# Swagger generated code (if generating from spec)
+# docs/swagger/generated/
+
+# Mock generated files (if using mockery)
+# Uncomment if mocks are auto-generated and not committed:
+# internal/**/mocks/
+
+# Test fixtures / temp output
+testdata/tmp/
+*.tmp
+
+# Benchmark output
+bench_*.txt
+benchmark_results/
+
+# Performance / load test output
+results/
+reports/
+
+# dlv (Delve debugger)
+__debug_bin*
+
+
+# =============================================================================
+# Logs
+# =============================================================================
+
+*.log
+logs/
+log/
+
+
+# =============================================================================
+# Miscellaneous
+# =============================================================================
+
+# Makefile generated artifacts
+.make/
+
+# Goreleaser
+dist/
